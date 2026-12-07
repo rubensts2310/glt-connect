@@ -32,6 +32,12 @@ h3 { font-size: 14px; font-weight: 700; }
 .side a.active { background: #fff; color: var(--ink); }
 .side a .tip { position: absolute; left: 60px; background: var(--ink); color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
 .side a:hover .tip { opacity: 1; }
+/* Botón Salir con el mismo aspecto que los íconos de la barra (#4281) */
+.side .side-out { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; color: #8b919c; position: relative; border: 0; background: transparent; cursor: pointer; }
+.side .side-out:hover { color: #fff; background: #1a1d22; }
+.side .side-out .tip { position: absolute; left: 60px; background: var(--ink); color: #fff; font-size: 12px; padding: 4px 10px; border-radius: 8px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .15s; z-index: 30; }
+.side .side-out:hover .tip, .side .side-out:focus-visible .tip { opacity: 1; }
+.side .side-out:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .side .spacer { flex: 1; }
 .main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 4px 2px; }
@@ -70,7 +76,7 @@ select.sel:focus, input.inp:focus, textarea.inp:focus { outline: 2px solid var(-
   .shell { grid-template-columns: 1fr; padding: 10px; }
   .side { position: fixed; bottom: 10px; top: auto; left: 10px; right: 10px; height: 64px; flex-direction: row; justify-content: space-around; padding: 0 8px; z-index: 40; border-radius: 22px; }
   .side .logo, .side .spacer { display: none; }
-  .side a .tip { display: none; }
+  .side a .tip, .side .side-out .tip { display: none; }
   .main { padding-bottom: 80px; }
   .g4, .g2 { grid-template-columns: 1fr; }
 }

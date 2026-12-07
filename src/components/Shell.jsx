@@ -3,7 +3,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useStore } from "../lib/store";
 import { can } from "../lib/perm";
 import { assetFile } from "../lib/supabase";
-import { IChart, IDoc, IHome, IKanban, IPlay, IPlug, ICar } from "./icons";
+import { IChart, IDoc, IHome, IKanban, IPlay, IPlug, ICar, IOut } from "./icons";
 import { Loading, Toasts } from "./bits";
 
 const NAV = [
@@ -113,7 +113,8 @@ export default function Shell() {
           </NavLink>
         ))}
         <div className="spacer" />
-        <button type="button" onClick={signOut} title="Salir" aria-label="Salir" style={{ border: 0, background: "transparent", cursor: "pointer", fontSize: 12, fontWeight: 600, color: "inherit", padding: 8 }}>Salir</button>
+        {/* Mismo estilo que los íconos de la barra: antes era texto oscuro sobre la barra oscura y no se veía (#4281) */}
+        <button type="button" className="side-out" onClick={signOut} aria-label="Salir"><IOut /><span className="tip">Salir</span></button>
       </nav>
       <main className="main">
         {error ? <div className="card"><h2>No se pudo conectar</h2><p className="muted">{error}</p></div> : ready ? <Outlet /> : <Loading text="Conectando con GLT Connect…" />}
