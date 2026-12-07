@@ -5,6 +5,10 @@ export const IChart = () => <svg {...P}><path d="M4 19V5M4 19h16" /><path d="M8 
 export const ICar = () => <svg {...P}><path d="M5 16l1.5-5.5A2 2 0 0 1 8.4 9h7.2a2 2 0 0 1 1.9 1.5L19 16" /><rect x="3" y="16" width="18" height="4" rx="1.5" /><circle cx="7.5" cy="18" r=".6" /><circle cx="16.5" cy="18" r=".6" /></svg>;
 export const IPlay = () => <svg {...P}><circle cx="12" cy="12" r="9" /><path d="M10 8.5l5 3.5-5 3.5z" /></svg>;
 export const IPlug = () => <svg {...P}><path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4" /></svg>;
+export const IOut = () => <svg {...P}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>;
+export const IChevL = () => <svg {...P}><path d="M15 6l-6 6 6 6" /></svg>;
+export const IChevR = () => <svg {...P}><path d="M9 6l6 6-6 6" /></svg>;
+export const IMore = () => <svg {...P}><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></svg>;
 export const IChat = () => <svg {...P}><path d="M4 5h16v11H9l-5 4z" /></svg>;
 export const IBolt = () => <svg {...P}><path d="M13 3L5 13h6l-1 8 8-10h-6z" /></svg>;
 export const IClock = () => <svg {...P} width="14" height="14"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>;
