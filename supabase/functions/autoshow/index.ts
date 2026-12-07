@@ -106,7 +106,7 @@ async function upsertLead(ses: any, d: any) {
   if ("next_action_at" in d) row.next_action_at = d.next_action_at;
   if (row.stage === "ganado" || row.stage === "perdido") row.next_action_at = null;
   const { error } = await db.from("as_leads").upsert(row);
-  if (error) fail(400, error.message);
+  if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
   if (!prev) await db.from("as_activities").insert({ lead_id: d.id, seller_id: ses.id, type: "captura", detail: `Registrado en el stand por ${ses.name}` });
   else if (d.stage && d.stage !== prev.stage) await db.from("as_activities").insert({ lead_id: d.id, seller_id: ses.id, type: "etapa", detail: `Etapa: ${d.stage}${d.lost_reason ? ` · ${d.lost_reason}` : ""}` });
 }
@@ -119,16 +119,33 @@ async function upsertQuote(ses: any, q: any) {
   const { data: m } = await db.from("as_models").select("price,currency").eq("id", q.model_id).single();
   if (!m) fail(400, "Modelo no existe");
   const { data: exists } = await db.from("as_quotes").select("id").eq("id", q.id).maybeSingle();
+  // #4284: el total y la cuota se recalculan acá con el precio del modelo, igual que calcQuote en la tablet.
+  // Antes se guardaba lo que mandaba la tablet, y el cliente veía esos montos en su cotización.
+  const { data: fxs } = await db.from("as_settings").select("value").eq("key", "fx").maybeSingle();
+  const fx = Number(fxs?.value?.USD_GTQ) || 7.7;
+  const lista = m!.currency === "USD" ? Number(m!.price) * fx : Number(m!.price);
+  const accesorios = (Array.isArray(q.accessories) ? q.accessories.slice(0, 12) : []).map((x: any) => ({
+    ...(x && typeof x === "object" ? x : {}), name: clean(x?.name, 80), price: Math.min(Math.max(0, Number(x?.price) || 0), 100000),
+  }));
+  const sumaAcc = accesorios.reduce((s: number, x: any) => s + x.price, 0);
+  const bono = Math.min(Math.max(0, Number(q.bonus_amount) || 0), lista * 0.3);
+  const trade = q.trade_in && q.trade_in.desc ? { desc: clean(q.trade_in.desc, 120), value: Math.min(Math.max(0, Number(q.trade_in.value) || 0), lista) } : null;
+  const total = Math.max(0, lista + sumaAcc - bono - (trade?.value || 0));
+  const contado = q.monthly == null && !q.rate; // la tablet manda contado sin cuota ni tasa
+  const eng = contado ? total : Math.min(Math.max(0, Number(q.enganche_q) || 0), total);
+  const term = Math.min(96, Math.max(12, Number(q.term_months) || 60));
+  const rate = contado ? null : Math.min(30, Math.max(0, Number(q.rate) || 10));
+  const r = (rate ?? 0) / 100 / 12, financiado = total - eng;
+  const cuota = contado || financiado <= 0 ? null : r ? (financiado * r) / (1 - Math.pow(1 + r, -term)) : financiado / term;
   const row = {
     id: q.id, public_token: q.public_token, lead_id: q.lead_id, seller_id: lead!.seller_id, model_id: q.model_id,
     color: clean(q.color, 60), color_img: clean(q.color_img, 120), interior: clean(q.interior, 60), price: m!.price, currency: m!.currency,
-    bonus_label: clean(q.bonus_label, 80), bonus_amount: Math.max(0, Number(q.bonus_amount) || 0), accessories: Array.isArray(q.accessories) ? q.accessories.slice(0, 12) : [],
-    trade_in: q.trade_in && q.trade_in.desc ? { desc: clean(q.trade_in.desc, 120), value: Math.max(0, Number(q.trade_in.value) || 0) } : null,
-    enganche_q: Math.max(0, Number(q.enganche_q) || 0), term_months: Number(q.term_months) || 60, bank: clean(q.bank, 60), rate: Number(q.rate) || null,
-    monthly: Number(q.monthly) || null, total: Number(q.total) || null, valid_until: q.valid_until || null,
+    bonus_label: clean(q.bonus_label, 80), bonus_amount: bono, accessories: accesorios, trade_in: trade,
+    enganche_q: Math.round(eng), term_months: term, bank: clean(q.bank, 60), rate,
+    monthly: cuota == null ? null : Math.round(cuota), total: Math.round(total), valid_until: q.valid_until || null,
   };
   const { error } = await db.from("as_quotes").upsert(row);
-  if (error) fail(400, error.message);
+  if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
   if (!exists) await db.from("as_activities").insert({ lead_id: q.lead_id, seller_id: ses.id, type: "cotizacion", detail: `Cotización ${q.model_id.toUpperCase()} ${row.color ?? ""}`.trim(), meta: { quote_id: q.id } });
 }
 
@@ -138,7 +155,7 @@ async function addActivity(ses: any, a: any) {
   if (!lead) fail(409, "El cliente aún no se sincroniza");
   if (ses.role !== "gerente" && lead!.seller_id !== ses.id) fail(403, "Este cliente es de otro asesor");
   const { error } = await db.from("as_activities").upsert({ id: a.id, lead_id: a.lead_id, seller_id: ses.id, type: clean(a.type, 30), detail: clean(a.detail, 600), meta: a.meta ?? {}, created_at: a.at || new Date().toISOString() }, { ignoreDuplicates: true });
-  if (error) fail(400, error.message);
+  if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
   // seguimiento enviado → siguiente paso de la cadencia
   if (a.type === "whatsapp" || a.type === "llamada") {
     const step = (lead!.followup_step || 0) + 1;
@@ -262,7 +279,7 @@ Deno.serve(async (req) => {
         Object.assign(row, { pin_hash: h, failed_attempts: 0, locked_until: null });
       } else if (!d.id) fail(400, "PIN requerido para un usuario nuevo");
       const { data: saved, error } = await (d.id ? db.from("as_sellers").update(row).eq("id", d.id) : db.from("as_sellers").insert(row)).select("id").single();
-      if (error) fail(400, error.message);
+      if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
       // PIN nuevo de gerencia = desbloqueo: se olvidan los intentos fallidos de ese asesor (#4282)
       if (d.pin) await db.from("as_auth_attempts").delete().eq("seller_id", saved!.id).eq("ok", false);
       // foto del asesor: JPEG ya recortado en la tablet; se guarda con nombre nuevo para no pelear con la caché
@@ -273,7 +290,7 @@ Deno.serve(async (req) => {
         if (bytes.length > 600_000) fail(400, "La foto es demasiado grande");
         const path = `sellers/${saved!.id}-${Date.now()}.jpg`;
         const { error: up } = await db.storage.from("assets").upload(path, bytes, { contentType: "image/jpeg", cacheControl: "31536000" });
-        if (up) fail(400, up.message);
+        if (up) { console.error(up); fail(400, "No se pudo subir la foto. Intente de nuevo."); }
         await db.from("as_sellers").update({ photo: path }).eq("id", saved!.id);
       } else if (d.photo === null) await db.from("as_sellers").update({ photo: null }).eq("id", saved!.id);
       return json({ ok: true });
@@ -295,7 +312,7 @@ Deno.serve(async (req) => {
 
     if (a === "reassign") {
       const { error } = await db.from("as_leads").update({ seller_id: b.seller_id, updated_at: new Date().toISOString() }).eq("id", b.lead_id);
-      if (error) fail(400, error.message);
+      if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
       await db.from("as_activities").insert({ lead_id: b.lead_id, seller_id: ses.id, type: "reasignado", detail: `Reasignado por ${ses.name}` });
       return json({ ok: true });
     }
@@ -321,7 +338,7 @@ Deno.serve(async (req) => {
 
     if (a === "lead_delete") {
       const { error } = await db.from("as_leads").delete().eq("id", b.lead_id);
-      if (error) fail(400, error.message);
+      if (error) { console.error(error); fail(400, "No se pudo guardar. Intente de nuevo."); }
       return json({ ok: true });
     }
 

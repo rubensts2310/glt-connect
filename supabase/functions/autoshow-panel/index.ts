@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
     await verify(b.session);
     if (b.action === "stats") {
       const { data, error } = await db.rpc("as_panel_stats");
-      if (error) fail(500, error.message);
+      if (error) { console.error(error); fail(500, "No se pudieron cargar los datos. Intente de nuevo."); }
       return json(data);
     }
     return json({ error: "Acción no válida" }, 400);

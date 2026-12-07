@@ -34,6 +34,15 @@ Deno.serve(async (req) => {
     if (b.action === "cta") {
       const type = ["test_drive", "whatsapp", "quiero_este", "simulador"].includes(b.type) ? b.type : null;
       if (!type) return json({ error: "Acción no válida" }, 400);
+      // #4284: el enlace es público, así que cada acción tiene tope: 5 por hora y por cotización (el simulador, 30),
+      // y un solo test drive agendado por día. Pasado el tope se responde ok sin volver a registrar nada.
+      const desde = new Date(Date.now() - 3600e3).toISOString();
+      const { count: recientes } = await db.from("quote_events").select("id", { count: "exact", head: true }).eq("quote_id", q.id).eq("type", type).gte("created_at", desde);
+      if ((recientes ?? 0) >= (type === "simulador" ? 30 : 5)) return json({ ok: true, repetido: true });
+      if (type === "test_drive") {
+        const { count: hoy } = await db.from("test_drives").select("id", { count: "exact", head: true }).eq("lead_id", q.lead_id).gte("created_at", new Date(Date.now() - 24 * 3600e3).toISOString());
+        if ((hoy ?? 0) >= 1) return json({ ok: true, repetido: true });
+      }
       await db.from("quote_events").insert({ quote_id: q.id, lead_id: q.lead_id, type, meta: b.meta ?? {} });
       const { data: lead } = await db.from("leads").select("stage,showroom_id").eq("id", q.lead_id).single();
       const order = ["nuevo", "contactado", "calificado", "cotizado", "test_drive", "financiamiento", "negociacion", "ganado"];
@@ -61,6 +70,6 @@ Deno.serve(async (req) => {
     return json({ error: "Acción no válida" }, 400);
   } catch (e) {
     console.error(e);
-    return json({ error: String((e as Error).message || e) }, 500);
+    return json({ error: "Error del servidor. Intente de nuevo." }, 500);
   }
 });

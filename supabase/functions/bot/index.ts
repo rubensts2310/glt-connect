@@ -177,6 +177,6 @@ En "fields" devuelva TODOS los datos conocidos hasta ahora (los previos más lo 
     return json({ error: "Acción no válida" }, 400);
   } catch (e) {
     console.error(e);
-    return json({ error: String((e as Error).message || e) }, 500);
+    return json({ error: "Error del servidor. Intente de nuevo." }, 500);
   }
 });

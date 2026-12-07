@@ -17,6 +17,12 @@ Deno.serve(async (req) => {
     if (b.action === "cta") {
       const type = ["whatsapp", "test_drive", "quiero_este", "llamar"].includes(b.type) ? b.type : null;
       if (!type) return json({ error: "CTA inválido" }, 400);
+      // #4284: el enlace es público. La misma acción se registra una vez cada 30 minutos y hasta 10 por día por cotización;
+      // pasado eso se responde ok sin volver a mover la etapa ni la cola del asesor.
+      const { data: previas } = await db.from("as_activities").select("created_at").eq("lead_id", q.lead_id).eq("type", `cliente_${type}`)
+        .gte("created_at", new Date(Date.now() - 24 * 3600e3).toISOString()).order("created_at", { ascending: false }).limit(10);
+      const ultima = previas?.[0] ? new Date(previas[0].created_at).getTime() : 0;
+      if ((previas?.length ?? 0) >= 10 || Date.now() - ultima < 30 * 60e3) return json({ ok: true, repetido: true });
       const label = ({ whatsapp: "El cliente abrió WhatsApp con su asesor desde la cotización", test_drive: `El cliente pidió test drive${b.when ? ` (${String(b.when).slice(0, 60)})` : ""}`, quiero_este: "El cliente tocó «Lo quiero» en su cotización", llamar: "El cliente pidió que lo llamen" } as Record<string, string>)[type];
       await db.from("as_activities").insert({ lead_id: q.lead_id, seller_id: null, type: `cliente_${type}`, detail: label });
       const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
