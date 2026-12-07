@@ -91,3 +91,31 @@ export async function banksText(db: ReturnType<typeof admin>) {
   const { data } = await db.from("settings").select("value").eq("key", "banks").single();
   return ((data?.value as any[]) ?? []).map((b) => `${b.name} (tasa referencial ${b.rate}% anual)`).join(", ");
 }
+
+// ---------- límite de uso (#4283) ----------
+// IP de quien llama: la primera de x-forwarded-for la puede inventar el navegador; la última la pone la plataforma
+export const ipDe = (req: Request) =>
+  req.headers.get("cf-connecting-ip")?.trim() ||
+  (req.headers.get("x-forwarded-for") || "").split(",").map((s) => s.trim()).filter(Boolean).pop() || "?";
+
+// Cuenta un uso con esa clave y devuelve false si ya llegó al tope en la ventana (tabla glt_usage, solo service role).
+// Si la tabla falla no se corta el servicio: el límite es un freno, no una puerta.
+export async function dentroDelLimite(db: ReturnType<typeof admin>, clave: string, max: number, minutos: number) {
+  const desde = new Date(Date.now() - minutos * 60e3).toISOString();
+  const { count, error } = await db.from("glt_usage").select("id", { count: "exact", head: true }).eq("clave", clave).gte("created_at", desde);
+  if (error) { console.error("glt_usage", error.message); return true; }
+  if ((count ?? 0) >= max) return false;
+  await db.from("glt_usage").insert({ clave });
+  return true;
+}
+
+// Quién llama una función privada: una integración o el cron con la llave, o un usuario con sesión del CRM
+export async function quienLlama(req: Request, db: ReturnType<typeof admin>): Promise<{ tipo: "llave" } | { tipo: "usuario"; id: string } | null> {
+  const k = req.headers.get("x-glt-key");
+  if (k) {
+    const { data } = await db.from("settings").select("value").eq("key", "ingest_key").single();
+    return data?.value && data.value === k ? { tipo: "llave" } : null;
+  }
+  const u = await authUser(req);
+  return u ? { tipo: "usuario", id: u.id } : null;
+}

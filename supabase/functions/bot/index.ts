@@ -1,4 +1,4 @@
-import { admin, assignLead, catalogText, cors, json, openaiJSON, TONE } from "./_shared.ts";
+import { admin, assignLead, catalogText, cors, dentroDelLimite, ipDe, json, openaiJSON, TONE } from "./_shared.ts";
 
 const FIELDS = ["nombre", "modelo", "pago", "plazo", "parte_pago", "sala", "telefono"] as const;
 const LABEL: Record<string, string> = {
@@ -60,7 +60,11 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const { action } = body;
 
+    // Límite de uso (#4283): el chat es público y cada conversación crea un lead y gasta OpenAI.
+    const ip = ipDe(req);
     if (action === "start") {
+      if (!(await dentroDelLimite(db, `bot-start:${ip}`, 5, 60)) || !(await dentroDelLimite(db, "bot-start:todas", 300, 60)))
+        return json({ error: "Hay demasiadas conversaciones nuevas en este momento. Intente de nuevo en un rato." }, 429);
       const { data: lead, error } = await db.from("leads").insert({
         channel: "whatsapp", brand_id: "jetour", name: null, qualification: {}, bot_active: true,
       }).select("id,chat_token").single();
@@ -88,6 +92,8 @@ Deno.serve(async (req) => {
       if (!text) return json({ error: "Mensaje vacío" }, 400);
       const { count } = await db.from("messages").select("id", { count: "exact", head: true }).eq("lead_id", lead.id).eq("sender", "cliente");
       if ((count ?? 0) > 40) return json({ error: "Límite de mensajes de la demo" }, 429);
+      if (!(await dentroDelLimite(db, `bot-send:${ip}`, 120, 60)))
+        return json({ error: "Está enviando muchos mensajes seguidos. Espere unos minutos y vuelva a escribir." }, 429);
       await db.from("messages").insert({ lead_id: lead.id, sender: "cliente", body: text });
       await db.from("leads").update({ last_activity_at: new Date().toISOString() }).eq("id", lead.id);
 
@@ -142,7 +148,20 @@ En "fields" devuelva TODOS los datos conocidos hasta ahora (los previos más lo 
 
       let reply = out.reply as string;
       let seller = null;
-      if (handoff) {
+      // Límite por teléfono (#4283): con 3 conversaciones o más del mismo número en 24 h no se le asigna un asesor más,
+      // para que un script no llene de leads falsos la bandeja de los vendedores.
+      const tel = String(q.telefono || "").replace(/\D/g, "");
+      let repetido = false;
+      if (handoff && tel.length >= 8) {
+        const { count: mismos } = await db.from("leads").select("id", { count: "exact", head: true })
+          .eq("phone", (q.telefono as string)).neq("id", lead.id).gte("created_at", new Date(Date.now() - 24 * 3600e3).toISOString());
+        repetido = (mismos ?? 0) >= 3;
+      }
+      if (handoff && repetido) {
+        await db.from("leads").update({ bot_active: false, handoff_reason: "teléfono repetido: no se asignó asesor" }).eq("id", lead.id);
+        await db.from("lead_events").insert({ lead_id: lead.id, type: "limite", detail: "Mismo teléfono en 3 o más conversaciones en 24 h: no se asignó asesor" });
+        reply = "¡Muchas gracias! Ya tenemos sus datos registrados y un asesor de Jetour le va a contactar pronto.";
+      } else if (handoff) {
         const reason = complete ? "calificación completa" : out.wants_human ? "cliente pidió asesor (calificación incompleta)" : "calificación incompleta";
         seller = await assignLead(db, lead.id, (q.sala as string) || null, reason);
         const salaTxt = seller.showroom_id === "jlib" ? "Liberación" : "20 Calle";

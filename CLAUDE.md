@@ -50,7 +50,9 @@ Tiene **dos partes que no comparten datos ni acceso**:
   solo lee el service role.
 - La llave publicable de Supabase en `src/lib/supabase.js` es pública por diseño.
 - Lo que se arma como HTML a mano (`public/as-panel.html`) pasa siempre por `esc()`.
-- Las funciones públicas que gastan IA (`bot`, `followup`) necesitan límite de uso.
+- Las funciones que gastan IA o crean leads (`bot`, `followup`, `ingest`) pasan por `dentroDelLimite()` de `_shared.ts`
+  (tabla `glt_usage`, #4283). Una función nueva que haga lo mismo también.
+- El registro de usuarios de Supabase Auth tiene que estar apagado: cualquier cuenta con sesión lee y escribe todo el CRM.
 
 ## Convenciones
 

@@ -1,6 +1,6 @@
 // Webhook de entrada de leads: Meta Lead Ads, WhatsApp, web, Google, HubSpot.
 // Autenticación: header x-glt-key (integraciones) o JWT de un usuario del CRM (botón "Simular lead").
-import { admin, assignLead, authUser, cors, json } from "./_shared.ts";
+import { admin, assignLead, cors, dentroDelLimite, json, quienLlama } from "./_shared.ts";
 
 const FN = ["María", "José", "Ana", "Carlos", "Lucía", "Luis", "Gabriela", "Jorge", "Daniela", "Pablo", "Fernanda", "Andrés", "Valeria", "Ricardo"];
 const LN = ["López", "García", "Morales", "Castillo", "Méndez", "Cifuentes", "Aguilar", "Estrada", "Girón", "Barrios", "Figueroa", "Samayoa"];
@@ -12,16 +12,17 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const db = admin();
   try {
-    const key = req.headers.get("x-glt-key");
-    let ok = false;
-    if (key) {
-      const { data } = await db.from("settings").select("value").eq("key", "ingest_key").single();
-      ok = data?.value === key;
-    } else ok = !!(await authUser(req));
-    if (!ok) return json({ error: "No autorizado" }, 401);
+    const quien = await quienLlama(req, db);
+    if (!quien) return json({ error: "No autorizado" }, 401);
+    // Límite de uso (#4283): con la llave, 300 leads por hora en total; un usuario del CRM, 30 por hora
+    const permitido = quien.tipo === "llave"
+      ? await dentroDelLimite(db, "ingest:llave", 300, 60)
+      : await dentroDelLimite(db, `ingest:${quien.id}`, 30, 60);
+    if (!permitido) return json({ error: "Demasiados leads en la última hora. Intente más tarde." }, 429);
 
     const b = await req.json().catch(() => ({}));
-    const simulate = !!b.simulate;
+    // Simular leads es del botón del CRM, no de las integraciones
+    const simulate = !!b.simulate && quien.tipo === "usuario";
     const channel = CHANNELS.includes(b.channel) ? b.channel : "meta";
     const name = b.name || (simulate ? `${pick(FN)} ${pick(LN)}` : null);
     const model_id = b.model_id || (simulate ? pick(MODELS) : null);
