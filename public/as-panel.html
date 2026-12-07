@@ -199,7 +199,7 @@ function render(d){
     d.vendedores.map(v=>`<tr class="${v.leads?"":"zero"}"><td><span class="av">${v.photo?`<img src="${ASSETS+esc(v.photo)}" alt="">`:`<span class="i">${ini(v.name)}</span>`}<span>${esc(v.name)}${v.role==="gerente"?' <span class="pill cold">gerente</span>':""}</span></span></td><td class="num">${v.hoy}</td><td class="num"><b>${v.leads}</b></td><td class="num">${v.quotes}</td><td class="num">${v.abiertas}</td><td class="num">${v.calientes}</td><td class="num">${v.vencidos?`<span class="pill bad">${v.vencidos}</span>`:"—"}</td></tr>`).join("");
 
   // feed
-  $("#feed").innerHTML=d.feed.map(a=>`<div class="ev ${a.type}"><time>${hhmm(a.t)}</time><i></i><div><b>${TYPE[a.type]||esc(a.type)}</b> ${a.cliente?`· ${esc(a.cliente)}`:""}<br><small>${esc(a.detail||"")}${a.vendedor?` — ${esc(a.vendedor)}`:""}</small></div></div>`).join("")||`<div class="ev"><small>Sin actividad todavía</small></div>`;
+  $("#feed").innerHTML=d.feed.map(a=>`<div class="ev ${TYPE[a.type]?a.type:""}"><time>${hhmm(a.t)}</time><i></i><div><b>${TYPE[a.type]||esc(a.type)}</b> ${a.cliente?`· ${esc(a.cliente)}`:""}<br><small>${esc(a.detail||"")}${a.vendedor?` — ${esc(a.vendedor)}`:""}</small></div></div>`).join("")||`<div class="ev"><small>Sin actividad todavía</small></div>`;
 
   // vencidos
   $("#vencTxt").textContent=d.vencidos.length?`${d.vencidos.length} clientes esperan contacto`:"todo al día";

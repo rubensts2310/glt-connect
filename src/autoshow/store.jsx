@@ -111,6 +111,9 @@ export function AutoshowProvider({ children }) {
 
   const signOut = useCallback((keepDevice = true) => {
     LS.del("as_session"); LS.del("as_me"); setSession(null); setMe(null);
+    // Al salir no quedan clientes en la tablet (#4282): se borra la copia de los datos. La cola de cambios sin subir
+    // se conserva para no perder trabajo; se sube cuando su asesor vuelva a entrar.
+    LS.del("as_data"); LS.del("as_last_sync"); setData(EMPTY); setLastSync(null);
     if (!keepDevice) { LS.del("as_device"); setDevice(null); }
   }, []);
 
