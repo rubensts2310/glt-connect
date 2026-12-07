@@ -2,7 +2,7 @@
 // body: { lead_id }            → seguimiento / retoma inmediata de un lead
 //       { cron: true }         → retoma leads desatendidos + seguimientos vencidos (pg_cron cada 2 min)
 //       { advance_hours: n }   → "adelantar el tiempo" en la demo
-import { admin, authOrKey, banksText, catalogText, cors, json, openaiJSON, TONE } from "./_shared.ts";
+import { admin, banksText, dentroDelLimite, quienLlama, catalogText, cors, json, openaiJSON, TONE } from "./_shared.ts";
 
 type DB = ReturnType<typeof admin>;
 const OPEN = ["nuevo", "contactado", "calificado", "cotizado", "test_drive", "financiamiento", "negociacion"];
@@ -126,9 +126,16 @@ async function unattended(db: DB, windowMin: number, limit: number) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const db = admin();
-  if (!(await authOrKey(req, db))) return json({ error: "No autorizado" }, 401);
+  const quien = await quienLlama(req, db);
+  if (!quien) return json({ error: "No autorizado" }, 401);
+  // Límite de uso (#4283): cada seguimiento gasta OpenAI. El cron entra con la llave; un usuario del CRM, máximo 20 por hora.
+  if (quien.tipo === "usuario" && !(await dentroDelLimite(db, `followup:${quien.id}`, 20, 60)))
+    return json({ error: "Demasiados seguimientos en la última hora. Intente más tarde." }, 429);
   try {
     const b = await req.json().catch(() => ({}));
+    // Topes por llamada, venga de quien venga
+    b.limit = Math.min(5, Math.max(1, Number(b.limit) || 3));
+    b.advance_hours = Math.min(168, Math.max(1, Number(b.advance_hours) || 72));
     if (b.lead_id) return json({ done: [await followOne(db, b.lead_id)] });
     const { data: sla } = await db.from("settings").select("value").eq("key", "sla").single();
     const windowMin = Number(sla?.value?.bot_retoma_min) || 20;
