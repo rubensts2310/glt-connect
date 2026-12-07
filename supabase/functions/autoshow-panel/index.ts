@@ -41,11 +41,18 @@ async function throttle(ip: string, max: number) {
   const since = new Date(Date.now() - 10 * 60e3).toISOString();
   const { count } = await db.from("as_auth_attempts").select("id", { count: "exact", head: true }).eq("ip", ip).eq("kind", "panel").eq("ok", false).gte("created_at", since);
   if ((count ?? 0) >= max) fail(429, "Demasiados intentos. Espere 10 minutos.");
+  // Bloqueo general (#4282): el PIN tiene como mucho 6 dígitos y cambiando de IP se podía seguir probando.
+  // Con 30 fallos en 15 minutos, vengan de donde vengan, el panel deja de aceptar PIN durante ese rato.
+  const desde = new Date(Date.now() - 15 * 60e3).toISOString();
+  const { count: total } = await db.from("as_auth_attempts").select("id", { count: "exact", head: true }).eq("kind", "panel").eq("ok", false).gte("created_at", desde);
+  if ((total ?? 0) >= 30) fail(429, "El panel está bloqueado por demasiados intentos fallidos. Espere 15 minutos.");
 }
+// IP de quien llama: la primera de x-forwarded-for la puede inventar el navegador; la última la pone la plataforma (#4282)
+const ipDe = (req: Request) => req.headers.get("cf-connecting-ip")?.trim() || (req.headers.get("x-forwarded-for") || "").split(",").map((s) => s.trim()).filter(Boolean).pop() || "?";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "?";
+  const ip = ipDe(req);
   try {
     const b = await req.json().catch(() => ({}));
 

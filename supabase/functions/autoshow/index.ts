@@ -54,13 +54,23 @@ async function session(token: string) {
   return { ...s, did: p.did as string };
 }
 
-// ---------- límite de intentos por IP ----------
+// ---------- límite de intentos ----------
+// IP de quien llama: la primera de x-forwarded-for la puede inventar el navegador; la última la pone la plataforma (#4282)
+const ipDe = (req: Request) => req.headers.get("cf-connecting-ip")?.trim() || (req.headers.get("x-forwarded-for") || "").split(",").map((s) => s.trim()).filter(Boolean).pop() || "?";
 async function throttle(ip: string, kind: string, max: number) {
   const since = new Date(Date.now() - 10 * 60e3).toISOString();
   const { count } = await db.from("as_auth_attempts").select("id", { count: "exact", head: true }).eq("ip", ip).eq("kind", kind).eq("ok", false).gte("created_at", since);
   if ((count ?? 0) >= max) fail(429, "Demasiados intentos. Espere 10 minutos.");
 }
-const logAttempt = (ip: string, kind: string, ok: boolean) => db.from("as_auth_attempts").insert({ ip, kind, ok });
+// PIN fallidos de los últimos 10 minutos, por tablet y/o por asesor
+async function fallosPin(f: { device_id?: string; seller_id?: string }) {
+  let q = db.from("as_auth_attempts").select("id", { count: "exact", head: true }).eq("kind", "pin").eq("ok", false).gte("created_at", new Date(Date.now() - 10 * 60e3).toISOString());
+  if (f.device_id) q = q.eq("device_id", f.device_id);
+  if (f.seller_id) q = q.eq("seller_id", f.seller_id);
+  const { count } = await q;
+  return count ?? 0;
+}
+const logAttempt = (ip: string, kind: string, ok: boolean, extra: { device_id?: string; seller_id?: string } = {}) => db.from("as_auth_attempts").insert({ ip, kind, ok, ...extra });
 
 // ---------- reglas de negocio ----------
 const GT = "America/Guatemala";
@@ -172,7 +182,7 @@ function csv(rows: any[][]) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "?";
+  const ip = ipDe(req);
   try {
     const b = await req.json().catch(() => ({}));
     const a = b.action;
@@ -195,18 +205,21 @@ Deno.serve(async (req) => {
 
     if (a === "login") {
       const did = await device(b.device);
-      await throttle(ip, "pin", 15);
-      const { data: s } = await db.from("as_sellers").select("id,name,role,pin_hash,active,failed_attempts,locked_until").eq("id", b.seller_id).single();
+      // #4282: antes el bloqueo era por IP (todas las tablets del evento comparten red) y por asesor en todas las tablets,
+      // así que desde una tablet se podía dejar fuera a todos. Ahora cuenta por tablet y por asesor en esa tablet; el tope
+      // por asesor en todas las tablets es más alto y solo frena a quien prueba PINs en varias tablets a la vez.
+      if (await fallosPin({ device_id: did }) >= 25) fail(429, "Esta tablet tiene demasiados intentos fallidos. Espere 10 minutos o ingrese desde otra tablet.");
+      const { data: s } = await db.from("as_sellers").select("id,name,role,pin_hash,active").eq("id", b.seller_id).single();
       if (!s || !s.active) fail(401, "Usuario no disponible");
-      if (s!.locked_until && new Date(s!.locked_until) > new Date()) fail(429, "PIN bloqueado por intentos fallidos. Intente en unos minutos o pida a su gerente que lo restablezca.");
+      const enEsta = await fallosPin({ device_id: did, seller_id: s!.id });
+      if (enEsta >= 5) fail(429, "PIN bloqueado 10 minutos en esta tablet. Puede ingresar desde otra tablet o pedir a su gerente que lo restablezca.");
+      if (await fallosPin({ seller_id: s!.id }) >= 15) fail(429, "PIN bloqueado 10 minutos por demasiados intentos. Pida a su gerente que lo restablezca.");
       const { data: ok } = await db.rpc("as_check_hash", { p_plain: String(b.pin || ""), p_hash: s!.pin_hash });
-      await logAttempt(ip, "pin", !!ok);
+      await logAttempt(ip, "pin", !!ok, { device_id: did, seller_id: s!.id });
       if (!ok) {
-        const f = (s!.failed_attempts || 0) + 1;
-        await db.from("as_sellers").update({ failed_attempts: f, locked_until: f >= 5 ? new Date(Date.now() + 10 * 60e3).toISOString() : null }).eq("id", s!.id);
-        fail(401, f >= 5 ? "PIN bloqueado 10 minutos" : `PIN incorrecto (${5 - f} intentos restantes)`);
+        const quedan = 5 - (enEsta + 1);
+        fail(401, quedan <= 0 ? "PIN bloqueado 10 minutos en esta tablet" : `PIN incorrecto (${quedan} intentos restantes)`);
       }
-      await db.from("as_sellers").update({ failed_attempts: 0, locked_until: null }).eq("id", s!.id);
       return json({ session: await sign({ k: "ses", sid: s!.id, did, exp: Date.now() + 14 * 3600e3 }), me: { id: s!.id, name: s!.name, role: s!.role } });
     }
 
@@ -250,6 +263,8 @@ Deno.serve(async (req) => {
       } else if (!d.id) fail(400, "PIN requerido para un usuario nuevo");
       const { data: saved, error } = await (d.id ? db.from("as_sellers").update(row).eq("id", d.id) : db.from("as_sellers").insert(row)).select("id").single();
       if (error) fail(400, error.message);
+      // PIN nuevo de gerencia = desbloqueo: se olvidan los intentos fallidos de ese asesor (#4282)
+      if (d.pin) await db.from("as_auth_attempts").delete().eq("seller_id", saved!.id).eq("ok", false);
       // foto del asesor: JPEG ya recortado en la tablet; se guarda con nombre nuevo para no pelear con la caché
       if (d.photo_data) {
         const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(d.photo_data));
