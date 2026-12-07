@@ -61,7 +61,13 @@ export function StoreProvider({ children }) {
 
   const signIn = useCallback(async (email, password) => {
     const { error: e } = await sb.auth.signInWithPassword({ email: email.trim(), password });
-    if (e) throw new Error(e.message === "Invalid login credentials" ? "El correo o la contraseña no coinciden." : e.message);
+    if (!e) return;
+    // Mensajes en español y en usted: los de Supabase llegan en inglés (#4281)
+    const m = String(e.message || "");
+    if (m === "Invalid login credentials") throw new Error("El correo o la contraseña no coinciden.");
+    if (/not confirmed/i.test(m)) throw new Error("Su correo todavía no está confirmado. Revise su bandeja de entrada.");
+    if (/rate limit|too many/i.test(m)) throw new Error("Demasiados intentos seguidos. Espere unos minutos y vuelva a intentar.");
+    throw new Error("No se pudo entrar. Revise su conexión e intente de nuevo; si sigue igual, avise a soporte.");
   }, []);
   const signOut = useCallback(async () => {
     await sb.auth.signOut();

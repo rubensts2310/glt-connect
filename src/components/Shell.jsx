@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useStore } from "../lib/store";
 import { can } from "../lib/perm";
 import { assetFile } from "../lib/supabase";
-import { IChart, IDoc, IHome, IKanban, IPlay, IPlug, ICar, IOut } from "./icons";
+import { IChart, IDoc, IHome, IKanban, IPlay, IPlug, ICar, IOut, IChevL, IChevR, IMore } from "./icons";
 import { Loading, Toasts } from "./bits";
 
 const NAV = [
@@ -93,29 +93,62 @@ function Login() {
         </label>
         {err && <p role="alert" style={{ margin: 0, color: "var(--bad)", fontSize: 13 }}>{err}</p>}
         <button className="btn" type="submit" disabled={busy}>{busy ? "Entrando…" : "Entrar"}</button>
+        <p className="faint" style={{ margin: 0, fontSize: 12 }}>¿No tiene usuario u olvidó su contraseña? Pídalo a soporte de Madame.</p>
       </form>
     </div>
   );
 }
 
+// El menú abierto (con nombres) o cerrado (solo íconos) se recuerda en este navegador; la primera vez sale abierto (#4281)
+const leerAbierto = () => { try { return localStorage.getItem("glt-side-open") !== "0"; } catch { return true; } };
+
 export default function Shell() {
   const { ready, error, viewAs, session, signOut } = useStore();
   const loc = useLocation();
+  const [open, setOpen] = useState(leerAbierto);
+  const [mas, setMas] = useState(false);
+  useEffect(() => { setMas(false); }, [loc.pathname]);
   if (session === undefined) return <Loading text="Conectando con GLT Connect…" />;
   if (!session) return <Login />;
+  const toggle = () => setOpen((o) => { try { localStorage.setItem("glt-side-open", o ? "0" : "1"); } catch { /* sin almacenamiento */ } return !o; });
+  const email = session.user?.email || "";
+  const items = NAV.filter((n) => can(viewAs.role, n.sec));
+  // En el celular caben 4 secciones y «Más»; con 7 secciones y Salir, Salir quedaba fuera de la pantalla
+  const enBarra = items.slice(0, 4), enMas = items.slice(4);
+  const activa = (n, isActive) => isActive || (n.to === "/pipeline" && loc.pathname.startsWith("/lead"));
+  const link = (n, extra = "") => (
+    <NavLink key={n.to} to={n.to} end={n.end} aria-label={n.tip} className={({ isActive }) => [extra, activa(n, isActive) ? "active" : ""].join(" ").trim()}>
+      {n.icon}<span className="lbl">{n.tip}</span><span className="tip">{n.tip}</span>
+    </NavLink>
+  );
   return (
-    <div className="shell">
+    <div className={"shell" + (open ? " side-open" : "")}>
       <nav className="side" aria-label="Navegación">
         <div className="logo"><img src={assetFile("glt_icon.png")} alt="Grupo Los Tres" /></div>
-        {NAV.filter((n) => can(viewAs.role, n.sec)).map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive || (n.to === "/pipeline" && loc.pathname.startsWith("/lead")) ? "active" : "")}>
-            {n.icon}<span className="tip">{n.tip}</span>
-          </NavLink>
-        ))}
+        <button type="button" className="side-btn side-toggle solo-escritorio" onClick={toggle} aria-expanded={open} aria-label={open ? "Ocultar nombres" : "Mostrar nombres"}>
+          {open ? <IChevL /> : <IChevR />}<span className="lbl">Ocultar nombres</span><span className="tip">Mostrar nombres</span>
+        </button>
+        {enBarra.map((n) => link(n))}
+        {enMas.map((n) => link(n, "solo-escritorio"))}
+        {/* «Más» siempre está en el celular: ahí va Cerrar sesión */}
+        <button type="button" className="side-btn solo-celular" onClick={() => setMas((m) => !m)} aria-expanded={mas} aria-label="Más opciones">
+          <IMore /><span className="lbl">Más</span>
+        </button>
         <div className="spacer" />
-        {/* Mismo estilo que los íconos de la barra: antes era texto oscuro sobre la barra oscura y no se veía (#4281) */}
-        <button type="button" className="side-out" onClick={signOut} aria-label="Salir"><IOut /><span className="tip">Salir</span></button>
+        {open && email && <div className="side-cuenta solo-escritorio" title={email}>{email}</div>}
+        <button type="button" className="side-btn solo-escritorio" onClick={signOut} aria-label="Cerrar sesión">
+          <IOut /><span className="lbl">Cerrar sesión</span><span className="tip">Cerrar sesión{email ? ` · ${email}` : ""}</span>
+        </button>
       </nav>
+      {mas && (
+        <div className="side-mas" role="menu" aria-label="Más opciones">
+          {enMas.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.end} role="menuitem" className={({ isActive }) => (activa(n, isActive) ? "active" : "")}>{n.icon}{n.tip}</NavLink>
+          ))}
+          {email && <div className="cuenta">{email}</div>}
+          <button type="button" role="menuitem" onClick={signOut}><IOut />Cerrar sesión</button>
+        </div>
+      )}
       <main className="main">
         {error ? <div className="card"><h2>No se pudo conectar</h2><p className="muted">{error}</p></div> : ready ? <Outlet /> : <Loading text="Conectando con GLT Connect…" />}
       </main>
